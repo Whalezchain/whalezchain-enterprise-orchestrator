@@ -6,6 +6,7 @@ from fastapi import HTTPException
 import httpx, os, hmac
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 app = FastAPI(title="Whalezchain Web", version="23.1")
 
@@ -143,6 +144,58 @@ def h():
         "mainnet_live": False,
         "canonical_receipts_available": False,
     }
+
+@app.get("/api/network")
+def network(_private: None = Depends(require_private_read)):
+    """Read canonical engine metadata, never fall back to historical Core data."""
+    credential = os.getenv("WHALEZCHAIN_NETWORK_READ_TOKEN", "").strip()
+    pinned = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", "").strip()
+    try:
+        endpoint = urlsplit(ORCH)
+        if (
+            len(credential) < 32 or credential in (KEY, READ_KEY)
+            or len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)
+            or endpoint.scheme != "http" or endpoint.hostname not in ("127.0.0.1", "::1")
+            or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
+            or endpoint.path not in ("", "/") or not endpoint.port
+        ):
+            raise HTTPException(status_code=503, detail={"code": "canonical_network_read_unconfigured"})
+        with httpx.Client(timeout=httpx.Timeout(8, connect=2), trust_env=False, follow_redirects=False) as client:
+            response = client.get(
+                ORCH + "/mainnet/network-status",
+                headers={"X-WHALEZ-NETWORK-READ-TOKEN": credential},
+            )
+        if response.status_code != 200:
+            raise ValueError("canonical_network_unavailable")
+        data = response.json()
+        if not (
+            isinstance(data, dict)
+            and data.get("schema") == "whalezchain.private.network-status.v1"
+            and data.get("chain_id") == "whalezchain-mainnet-v1"
+            and data.get("genesis_hash") == pinned
+            and type(data.get("height")) is int and data["height"] >= -1
+            and type(data.get("blocks_checked")) is int and data["blocks_checked"] == data["height"] + 1
+            and isinstance(data.get("block_hash"), str)
+            and ((data["height"] == -1 and data["block_hash"] == "") or
+                 (data["height"] >= 0 and len(data["block_hash"]) == 64
+                  and all(c in "0123456789abcdef" for c in data["block_hash"])))
+            and data.get("local_replay_verified") is True
+            and data.get("independent_consensus_finality_verified") is False
+            and data.get("production_mainnet_certified") is False
+            and data.get("financial_execution_authority") is False
+        ):
+            raise ValueError("canonical_network_contract_invalid")
+        return {k: data[k] for k in (
+            "schema", "chain_id", "genesis_hash", "height", "block_hash",
+            "blocks_checked", "local_replay_verified",
+            "independent_consensus_finality_verified", "production_mainnet_certified",
+            "financial_execution_authority",
+        )}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, httpx.HTTPError):
+        raise HTTPException(status_code=503, detail={"code": "canonical_network_read_unavailable"}) from None
+
 
 @app.get("/api/ledger")
 def ledger(_private: None = Depends(require_private_read)):
@@ -315,4 +368,4 @@ def ui(_private: None = Depends(require_private_read)):
 
 @app.get("/")
 def root(_private: None = Depends(require_private_read)):
-    return call_bridge("whalezchain.web:ledger_summary")
+    return network(_private)

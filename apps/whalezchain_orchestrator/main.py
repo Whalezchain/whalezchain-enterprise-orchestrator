@@ -65,6 +65,51 @@ def health():
     }
 
 
+@app.get("/mainnet/network-status")
+def network_status(x_whalez_network_read_token: str | None = Header(default=None)):
+    """Private replay-verified chain metadata; not consensus certification."""
+    expected = os.getenv("WHALEZCHAIN_NETWORK_READ_TOKEN", "").strip()
+    execution_token = os.getenv("WHALEZ_CHAIN_INTERNAL_TOKEN", "").strip()
+    if len(expected) < 32 or (execution_token and hmac.compare_digest(expected, execution_token)):
+        raise HTTPException(status_code=503, detail="network_read_not_configured")
+    if not x_whalez_network_read_token or not hmac.compare_digest(expected, x_whalez_network_read_token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    configured = os.getenv("WHALEZCHAIN_MAINNET_STORE_PATH", "").strip()
+    pinned = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", "").strip()
+    root = Path(configured)
+    if (
+        not configured or not root.is_absolute() or root.is_symlink()
+        or len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)
+        or not all((root / name).is_file() for name in (
+            "genesis.json", ".write.lock", "meta/finalized_head.json", "meta/tx_index.json"
+        ))
+        or not (root / "blocks").is_dir()
+    ):
+        raise HTTPException(status_code=503, detail="network_state_unavailable")
+    try:
+        store = MainnetChainStore(root)
+        genesis = store.load_genesis()
+        if genesis["genesis_hash"] != pinned:
+            raise ChainStoreError("untrusted_genesis")
+        snapshot = store.verified_snapshot()
+        if store.load_genesis()["genesis_hash"] != pinned:
+            raise ChainStoreError("genesis_changed")
+        return {
+            "schema": "whalezchain.private.network-status.v1",
+            "chain_id": store.chain_id,
+            "genesis_hash": pinned,
+            "height": snapshot["height"],
+            "block_hash": snapshot["block_hash"],
+            "blocks_checked": snapshot["blocks_checked"],
+            "local_replay_verified": snapshot["verified"] is True,
+            "independent_consensus_finality_verified": False,
+            "production_mainnet_certified": False,
+            "financial_execution_authority": False,
+        }
+    except (ValueError, OSError, KeyError, TypeError):
+        raise HTTPException(status_code=503, detail="network_state_unavailable") from None
+
+
 @app.get("/assets")
 def assets():
     return {
