@@ -97,3 +97,11 @@ monitoring, and durable audit evidence. None are asserted by this module.
 No asset issuance, transfers, trading, or redemption are enabled.
 
 Rollback: revert the isolated pricing change; no ledger migration or mutation.
+
+Native market status exposes the unverified admission requirements and proposed
+methodology. Offline analysis reports venue trade counts, volumes, notionals,
+dispersion in basis points and largest venue notional share. These are
+diagnostics, not evidence of independent venues, liquidity or legal approval.
+Venue labels are case-normalized; generic reads also reject common concatenated
+native pairs and legacy payloads whose base or quote names are reserved.
+No private economic data or unverified candidate prices enter the read API.

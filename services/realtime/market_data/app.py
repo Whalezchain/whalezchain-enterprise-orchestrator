@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Query
 
 from .store import MarketDataStore
-from .native_pricing import native_price_status, reserved_pair
+from .native_pricing import native_price_status, reserved_pair, reserved_quote
 
 
 def _store() -> MarketDataStore:
@@ -76,6 +76,8 @@ def quote(
     if reserved_pair(symbol):
         raise HTTPException(status_code=409, detail="native_asset_requires_verified_market")
     rows = _store().latest(symbol.upper(), source_id=source_id)
+    if any(reserved_quote(row) for row in rows):
+        raise HTTPException(status_code=409, detail="native_asset_requires_verified_market")
     if not rows:
         raise HTTPException(status_code=404, detail="quote_not_available")
 

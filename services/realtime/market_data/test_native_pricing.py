@@ -75,3 +75,43 @@ def test_api_boundary(monkeypatch, tmp_path):
     assert client.get("/v1/market/native/BTC",headers=headers).status_code==404
     r=client.get("/v1/market/quote",params={"symbol":"BTC/USD"},headers=headers)
     assert r.status_code==200 and r.json()["quotes"][0]["last"]=="123"
+
+
+@pytest.mark.parametrize("pair", ["PTNUSD", "USDTWHZ", "prn usd", "BTC-PTN", "PRN_USDC"])
+def test_reserved_alias(pair):
+    from .native_pricing import reserved_pair
+    assert reserved_pair(pair)
+
+
+def test_venue_label_variants_are_not_independent():
+    with pytest.raises(ValueError):
+        analyze([trade("a","1","10","2"), trade(" A ","2","14","1")])
+
+
+def test_quality_metrics_not_admission():
+    r = analyze([trade("a","1","10","2"), trade("b","1","20","1")])
+    assert r["largest_venue_notional_share"] == "0.5"
+    assert r["venue_metrics"]["a"]["trade_count"] == 1
+    assert Decimal(r["venue_dispersion_bps"]) > 0
+    assert r["market_admission"] == "not_verified"
+    assert r["market_price"] is None
+
+
+def test_mislabeled_legacy_quote_cannot_escape_boundary(monkeypatch, tmp_path):
+    token = "test-token-not-a-real-credential"
+    monkeypatch.setenv("MARKET_DATA_RUNTIME_TOKEN", token)
+    path = tmp_path / "market.sqlite3"
+    monkeypatch.setenv("MARKET_DATA_STORE_PATH", str(path))
+    store = MarketDataStore(path)
+    store.put_quote(MarketQuote("test.source","TEST","crypto","ALIAS/USD",
+                               "PTN","USD",None,None,Decimal("123"),
+                               NOW.isoformat(),NOW.isoformat()))
+    client = TestClient(app)
+    headers = {"x-whalez-market-data-token": token}
+    assert client.get("/v1/market/quote",params={"symbol":"ALIAS/USD"},
+                      headers=headers).status_code == 409
+    for symbol in ("PTN","PRN","WHZ"):
+        r = client.get("/v1/market/native/"+symbol,headers=headers).json()
+        assert r["market_price"] is None
+        assert r["market_admission"] == "not_verified"
+        assert len(r["unverified_requirements"]) == 6

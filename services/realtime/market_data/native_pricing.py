@@ -14,8 +14,21 @@ def native_symbols():
 
 
 def reserved_pair(symbol: str) -> bool:
-    parts = re.split(r"[/_:\-]", symbol.strip().upper())
-    return bool(native_symbols().intersection(parts))
+    parts = re.split(r"[/_:\-\s]+", symbol.strip().upper())
+    symbols = native_symbols()
+    if symbols.intersection(parts):
+        return True
+    # Provider tickers may be concatenated; conservatively reserve common pairs.
+    quote_assets = {"USD", "USDT", "USDC", "BTC", "ETH", "EUR", "NGN", "GBP", "BNB"}
+    return any(part == native + other or part == other + native
+               for part in parts for native in symbols
+               for other in quote_assets | symbols)
+
+
+def reserved_quote(payload: dict) -> bool:
+    """Defense in depth for legacy or incorrectly labelled provider rows."""
+    return any(reserved_pair(str(payload.get(field, "")))
+               for field in ("symbol", "base_asset", "quote_asset"))
 
 
 def native_price_status(symbol: str) -> dict:
@@ -31,6 +44,16 @@ def native_price_status(symbol: str) -> dict:
         "as_of": None,
         "source_provenance": [],
         "reason": "no_admitted_native_market_evidence",
+        "methodology": "median_of_24h_venue_vwap_usd",
+        "market_admission": "not_verified",
+        "unverified_requirements": [
+            "instrument_rights_and_legal_clearance",
+            "authenticated_trade_provenance",
+            "independent_venue_and_participant_identity",
+            "settlement_finality",
+            "liquidity_depth_spread_and_freshness",
+            "market_integrity_and_audit",
+        ],
         "execution_eligible": False,
         "settlement_eligible": False,
     }
@@ -71,6 +94,7 @@ def analyze_trade_observations(symbol, instrument_id, observations, *, as_of):
             venue, trade_id = row["venue"], row["trade_id"]
             if not all(isinstance(v, str) and v.strip() and len(v) <= 128 for v in (venue, trade_id)):
                 raise ValueError("trade_identity_required")
+            venue, trade_id = venue.strip().casefold(), trade_id.strip()
             key = (venue, trade_id)
             if key in seen:
                 raise ValueError("duplicate_trade")
@@ -84,14 +108,23 @@ def analyze_trade_observations(symbol, instrument_id, observations, *, as_of):
         if len(groups) < 2:
             raise ValueError("two_venue_labels_required")
         values = [n/q for n,q,_ in groups.values()]
+        total_notional = sum(n for n,_,_ in groups.values())
+        total_volume = sum(q for _,q,_ in groups.values())
+        reference = median(values)
         return {
             "symbol": symbol, "instrument_id": instrument_id,
             "quote_currency": "USD", "status": "analysis_only_unverified",
-            "candidate_price": str(median(values)), "market_price": None,
+            "candidate_price": str(reference), "market_price": None,
             "as_of": as_of.isoformat(), "trade_count": len(seen),
             "venue_count": len(groups),
-            "volume": str(sum(q for _,q,_ in groups.values())),
-            "notional_usd": str(sum(n for n,_,_ in groups.values())),
+            "volume": str(total_volume),
+            "notional_usd": str(total_notional),
+            "venue_dispersion_bps": str((max(values)-min(values))/reference*10000),
+            "largest_venue_notional_share": str(max(n for n,_,_ in groups.values())/total_notional),
+            "venue_metrics": {v: {"trade_count": c, "volume": str(q),
+                                   "notional_usd": str(n)}
+                              for v,(n,q,c) in sorted(groups.items())},
+            "market_admission": "not_verified",
             "venue_vwaps": {v: str(n/q) for v,(n,q,_) in sorted(groups.items())},
             "execution_eligible": False, "settlement_eligible": False,
         }
