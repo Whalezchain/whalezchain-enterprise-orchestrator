@@ -76,9 +76,11 @@ def network_status(x_whalez_network_read_token: str | None = Header(default=None
         raise HTTPException(status_code=401, detail="unauthorized")
     configured = os.getenv("WHALEZCHAIN_MAINNET_STORE_PATH", "").strip()
     pinned = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", "").strip()
+    genesis_mode = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "").strip()
     root = Path(configured)
     if (
         not configured or not root.is_absolute() or root.is_symlink()
+        or genesis_mode not in ("test", "production")
         or len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)
         or not all((root / name).is_file() for name in (
             "genesis.json", ".write.lock", "meta/finalized_head.json", "meta/tx_index.json"
@@ -89,7 +91,8 @@ def network_status(x_whalez_network_read_token: str | None = Header(default=None
     try:
         store = MainnetChainStore(root)
         genesis = store.load_genesis()
-        if genesis["genesis_hash"] != pinned:
+        if (genesis["genesis_hash"] != pinned
+                or genesis["authority_config"].get("mode") != genesis_mode):
             raise ChainStoreError("untrusted_genesis")
         snapshot = store.verified_snapshot()
         if store.load_genesis()["genesis_hash"] != pinned:
@@ -98,6 +101,8 @@ def network_status(x_whalez_network_read_token: str | None = Header(default=None
             "schema": "whalezchain.private.network-status.v1",
             "chain_id": store.chain_id,
             "genesis_hash": pinned,
+            "genesis_authority_mode": genesis_mode,
+            "synthetic_test_only": genesis_mode == "test",
             "height": snapshot["height"],
             "block_hash": snapshot["block_hash"],
             "blocks_checked": snapshot["blocks_checked"],

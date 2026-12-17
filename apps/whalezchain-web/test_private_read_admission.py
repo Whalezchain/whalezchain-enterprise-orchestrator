@@ -97,10 +97,12 @@ def test_canonical_network_read_validates_genesis_and_strips_private_fields(monk
     pinned = "a" * 64
     monkeypatch.setenv("WHALEZCHAIN_NETWORK_READ_TOKEN", credential)
     monkeypatch.setenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", pinned)
+    monkeypatch.setenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "test")
     result = {
         "schema": "whalezchain.private.network-status.v1",
         "chain_id": "whalezchain-mainnet-v1", "genesis_hash": pinned,
         "height": -1, "block_hash": "", "blocks_checked": 0,
+        "genesis_authority_mode": "test", "synthetic_test_only": True,
         "local_replay_verified": True, "independent_consensus_finality_verified": False,
         "production_mainnet_certified": False, "financial_execution_authority": False,
         "state": {"private": "not for web"},
@@ -122,6 +124,13 @@ def test_canonical_network_read_validates_genesis_and_strips_private_fields(monk
     response = client.get("/api/network", headers=headers)
     assert response.status_code == 200
     assert response.json()["local_replay_verified"] is True
+    assert response.json()["synthetic_test_only"] is True
+    monkeypatch.setenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "production")
+    assert client.get("/api/network", headers=headers).status_code == 503
+    monkeypatch.setenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "test")
+    result["synthetic_test_only"] = False
+    assert client.get("/api/network", headers=headers).status_code == 503
+    result["synthetic_test_only"] = True
     assert "state" not in response.json()
     result["genesis_hash"] = "b" * 64
     assert client.get("/api/network", headers=headers).status_code == 503

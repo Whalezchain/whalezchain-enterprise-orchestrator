@@ -150,10 +150,12 @@ def network(_private: None = Depends(require_private_read)):
     """Read canonical engine metadata, never fall back to historical Core data."""
     credential = os.getenv("WHALEZCHAIN_NETWORK_READ_TOKEN", "").strip()
     pinned = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", "").strip()
+    genesis_mode = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "").strip()
     try:
         endpoint = urlsplit(ORCH)
         if (
             len(credential) < 32 or credential in (KEY, READ_KEY)
+            or genesis_mode not in ("test", "production")
             or len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)
             or endpoint.scheme != "http" or endpoint.hostname not in ("127.0.0.1", "::1")
             or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
@@ -173,6 +175,8 @@ def network(_private: None = Depends(require_private_read)):
             and data.get("schema") == "whalezchain.private.network-status.v1"
             and data.get("chain_id") == "whalezchain-mainnet-v1"
             and data.get("genesis_hash") == pinned
+            and data.get("genesis_authority_mode") == genesis_mode
+            and data.get("synthetic_test_only") is (genesis_mode == "test")
             and type(data.get("height")) is int and data["height"] >= -1
             and type(data.get("blocks_checked")) is int and data["blocks_checked"] == data["height"] + 1
             and isinstance(data.get("block_hash"), str)
@@ -186,7 +190,8 @@ def network(_private: None = Depends(require_private_read)):
         ):
             raise ValueError("canonical_network_contract_invalid")
         return {k: data[k] for k in (
-            "schema", "chain_id", "genesis_hash", "height", "block_hash",
+            "schema", "chain_id", "genesis_hash", "genesis_authority_mode",
+            "synthetic_test_only", "height", "block_hash",
             "blocks_checked", "local_replay_verified",
             "independent_consensus_finality_verified", "production_mainnet_certified",
             "financial_execution_authority",
