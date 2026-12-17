@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/whalezchain_orchestrator/**"
       - "apps/whalezchain-web/**"
+      - "apps/whalezchain_public_catalog/**"
       - ".github/workflows/mainnet-settlement-tests.yml"
 
 permissions:
@@ -29,6 +30,8 @@ jobs:
       - name: Run private Chain Web regression suite
         working-directory: apps/whalezchain-web
         run: python -m pytest -q .
+      - name: Run canonical public asset catalog regression suite
+        run: python -m pytest -q apps/whalezchain_public_catalog/test_catalog.py
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/whalezchain_orchestrator/consensus/cometbft_abci/go.mod

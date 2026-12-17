@@ -17,7 +17,7 @@ def client(monkeypatch):
     with TestClient(main.app) as client:
         yield client,monkeypatch
 
-def test_live_origin_identity_contract(client):
+def test_engine_identity_contract(client):
     c,m=client
     r=c.get("/v1/assets")
     assert r.status_code==200,r.text
