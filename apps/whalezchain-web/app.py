@@ -3,7 +3,7 @@ from fastapi import FastAPI, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi import HTTPException
-import httpx, os, hmac
+import httpx, os, hmac, hashlib, json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -208,9 +208,12 @@ def ledger(_private: None = Depends(require_private_read)):
 @app.get("/api/accounts")
 def acc(_private: None = Depends(require_private_read)):
     return call_bridge("whalezchain.web:account_state")
-CATALOG_URL = "http://127.0.0.1:8824/v1/assets"
+_catalog_port = os.getenv("WHALEZCHAIN_WEB_CATALOG_PORT", "8824")
+if not _catalog_port.isascii() or not _catalog_port.isdecimal() or not 1 <= int(_catalog_port) <= 65535:
+    raise RuntimeError("invalid loopback catalog port")
+CATALOG_URL = f"http://127.0.0.1:{int(_catalog_port)}/v1/assets"
 CATALOG_SCHEMA = "whalezchain.public-native-assets.v1"
-CATALOG_SHA256 = "1c6a75bc399fe4516f90dbe9125e0de9e263e21742cb0374ccb6b9c09e558bdc"
+CATALOG_SHA256 = "564a29a673ac3d9e706040f08a13c1b45854296d910d4b6cf12f25677df217a8"
 CANONICAL_NAMES = {"WHZ": "Whalez-Mint", "PTN": "Plutonium", "PRN": "Plutoranium"}
 CANONICAL_ROLES = {
     "WHZ": "ecosystem_policy_unit",
@@ -223,7 +226,7 @@ CANONICAL_ROLES = {
 def assets():
     """Pinned, local native-asset identity read. Never infer balances or finality."""
     try:
-        with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False) as client:
+        with httpx.Client(timeout=httpx.Timeout(4, connect=2), trust_env=False, follow_redirects=False) as client:
             response = client.get(CATALOG_URL)
         if response.status_code != 200:
             raise ValueError("canonical_catalog_non_200")
@@ -257,10 +260,7 @@ def assets():
                 or symbol in canonical
                 or row.get("asset_role_class") != CANONICAL_ROLES[symbol]
                 or row.get("identity_status") != "CANONICAL"
-                or row.get("canonical_asset_name") not in (
-                    (CANONICAL_NAMES[symbol], "Whalez Mint") if symbol == "WHZ"
-                    else (CANONICAL_NAMES[symbol],)
-                )
+                or row.get("canonical_asset_name") != CANONICAL_NAMES[symbol]
             ):
                 raise ValueError("canonical_catalog_asset_identity_invalid")
             canonical[symbol] = {
@@ -271,6 +271,10 @@ def assets():
             }
         if set(canonical) != set(CANONICAL_ROLES):
             raise ValueError("canonical_catalog_symbols_incomplete")
+        projection = {k: data[k] for k in ("schema", "source", "network", "asset_count", "price_claims", "custody_or_balance_claims", "mainnet_execution_enabled", "settlement_enabled")}
+        projection["assets"] = [canonical[s] for s in ("WHZ", "PTN", "PRN")]
+        if hashlib.sha256(json.dumps(projection, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != CATALOG_SHA256:
+            raise ValueError("canonical_catalog_digest_mismatch")
         verified_at = datetime.fromisoformat(
             str(data.get("read_verified_utc", "")).replace("Z", "+00:00")
         )

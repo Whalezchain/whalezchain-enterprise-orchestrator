@@ -101,8 +101,10 @@ def test_financial_execution_stays_disabled():
         assert data["error"]=="mainnet_not_live"
 
 
-def test_legacy_whz_display_spelling_normalizes_to_registry_name(monkeypatch):
+def test_legacy_whz_display_spelling_requires_coordinated_catalog_release(monkeypatch):
     body = contract()
     next(row for row in body["assets"] if row["symbol"] == "WHZ")["canonical_asset_name"] = "Whalez Mint"
     mock_catalog(monkeypatch, body)
-    assert web.assets()["assets"]["WHZ"]["canonical_asset_name"] == "Whalez-Mint"
+    with pytest.raises(HTTPException) as error:
+        web.assets()
+    assert error.value.status_code == 503
