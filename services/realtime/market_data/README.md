@@ -71,3 +71,37 @@ Market data is observation. It does not authorize execution and does not mutate 
 ## Run
 
 python -m services.realtime.market_data.run
+
+
+## Native asset price discovery (WC-AEP-001)
+
+The canonical asset registry defines identities, not financial claims. Native
+PTN, PRN and WHZ market reads use the authenticated
+`GET /v1/market/native/{symbol}` route. Until approved, independently verified
+native instrument and market evidence exists, the route returns null price,
+no provenance and no execution or settlement eligibility. Generic ticker
+reads reject native asset pairs to prevent symbol collisions.
+
+The offline observation analyzer implements a proposed 24-hour USD VWAP per
+venue and median across venue labels. It rejects duplicate trade IDs, invalid
+amounts, wrong instruments and out-of-window timestamps. Its candidate is
+unverified analysis, never a market quote. Venue labels do not prove venue
+independence. There is deliberately no live promotion or ingestion API.
+
+Economic schedules (work compensation, utility fees and settlement bonds)
+and treasury net asset values are distinct from market prices. Minting does
+not create revenue. A real market requires a ratified instrument and rights,
+applicable approvals, authenticated trade provenance, independent participation,
+liquidity and spread criteria, settlement verification, market-integrity
+monitoring, and durable audit evidence. None are asserted by this module.
+No asset issuance, transfers, trading, or redemption are enabled.
+
+Rollback: revert the isolated pricing change; no ledger migration or mutation.
+
+Native market status exposes the unverified admission requirements and proposed
+methodology. Offline analysis reports venue trade counts, volumes, notionals,
+dispersion in basis points and largest venue notional share. These are
+diagnostics, not evidence of independent venues, liquidity or legal approval.
+Venue labels are case-normalized; generic reads also reject common concatenated
+native pairs and legacy payloads whose base or quote names are reserved.
+No private economic data or unverified candidate prices enter the read API.

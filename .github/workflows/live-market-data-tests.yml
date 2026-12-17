@@ -1,6 +1,12 @@
 name: Live Market Data Tests
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "services/realtime/market_data/**"
+      - ".github/workflows/live-market-data-tests.yml"
+      - "apps/whalezchain_orchestrator/asset_authority/**"
   pull_request:
     paths:
       - "services/realtime/market_data/**"
@@ -18,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install market data dependencies
-        run: python -m pip install --upgrade pip pytest fastapi uvicorn websockets
+        run: python -m pip install --upgrade pip pytest fastapi uvicorn websockets httpx
       - name: Compile market data package
         run: python -m compileall -q services/realtime/market_data
       - name: Run adapter model tests
@@ -45,4 +51,4 @@ jobs:
           print("MARKET_DATA_MODEL_PASS")
 
       - name: Run durable store tests
-        run: pytest -q services/realtime/market_data/test_store.py
+        run: pytest -q services/realtime/market_data
