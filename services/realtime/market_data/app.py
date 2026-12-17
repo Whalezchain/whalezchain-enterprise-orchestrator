@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Query
 
 from .store import MarketDataStore
+from .native_pricing import native_price_status, reserved_pair
 
 
 def _store() -> MarketDataStore:
@@ -72,6 +73,8 @@ def quote(
     x_whalez_market_data_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_token(x_whalez_market_data_token)
+    if reserved_pair(symbol):
+        raise HTTPException(status_code=409, detail="native_asset_requires_verified_market")
     rows = _store().latest(symbol.upper(), source_id=source_id)
     if not rows:
         raise HTTPException(status_code=404, detail="quote_not_available")
@@ -81,3 +84,15 @@ def quote(
         "symbol": symbol.upper(),
         "quotes": [{**row, "stale": _is_stale(row)} for row in rows],
     }
+
+
+@app.get("/v1/market/native/{symbol}")
+def native_quote(
+    symbol: str,
+    x_whalez_market_data_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_token(x_whalez_market_data_token)
+    try:
+        return native_price_status(symbol)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="unknown_native_asset")
