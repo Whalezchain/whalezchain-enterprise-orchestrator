@@ -16,6 +16,7 @@ from .asset_authority.assets import list_assets
 from .mainnet.external_settlement import (
     ExternalSettlementError,
     prepare_external_settlement,
+    preflight_external_settlement_approval,
     finalize_external_settlement,
 )
 from .mainnet.chain_store import MainnetChainStore, ChainStoreError
@@ -62,6 +63,56 @@ def health():
         "status": "ok",
         "service": "whalezchain-orchestrator",
     }
+
+
+@app.get("/mainnet/network-status")
+def network_status(x_whalez_network_read_token: str | None = Header(default=None)):
+    """Private replay-verified chain metadata; not consensus certification."""
+    expected = os.getenv("WHALEZCHAIN_NETWORK_READ_TOKEN", "").strip()
+    execution_token = os.getenv("WHALEZ_CHAIN_INTERNAL_TOKEN", "").strip()
+    if len(expected) < 32 or (execution_token and hmac.compare_digest(expected, execution_token)):
+        raise HTTPException(status_code=503, detail="network_read_not_configured")
+    if not x_whalez_network_read_token or not hmac.compare_digest(expected, x_whalez_network_read_token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    configured = os.getenv("WHALEZCHAIN_MAINNET_STORE_PATH", "").strip()
+    pinned = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_SHA256", "").strip()
+    genesis_mode = os.getenv("WHALEZCHAIN_NETWORK_GENESIS_MODE", "").strip()
+    root = Path(configured)
+    if (
+        not configured or not root.is_absolute() or root.is_symlink()
+        or genesis_mode not in ("test", "production")
+        or len(pinned) != 64 or any(c not in "0123456789abcdef" for c in pinned)
+        or not all((root / name).is_file() for name in (
+            "genesis.json", ".write.lock", "meta/finalized_head.json", "meta/tx_index.json"
+        ))
+        or not (root / "blocks").is_dir()
+    ):
+        raise HTTPException(status_code=503, detail="network_state_unavailable")
+    try:
+        store = MainnetChainStore(root)
+        genesis = store.load_genesis()
+        if (genesis["genesis_hash"] != pinned
+                or genesis["authority_config"].get("mode") != genesis_mode):
+            raise ChainStoreError("untrusted_genesis")
+        snapshot = store.verified_snapshot()
+        if store.load_genesis()["genesis_hash"] != pinned:
+            raise ChainStoreError("genesis_changed")
+        return {
+            "schema": "whalezchain.private.network-status.v1",
+            "chain_id": store.chain_id,
+            "genesis_hash": pinned,
+            "genesis_authority_mode": genesis_mode,
+            "synthetic_test_only": genesis_mode == "test",
+            "height": snapshot["height"],
+            "block_hash": snapshot["block_hash"],
+            "blocks_checked": snapshot["blocks_checked"],
+            "local_replay_verified": snapshot["verified"] is True,
+            "independent_consensus_finality_verified": False,
+            "production_mainnet_certified": False,
+            "financial_execution_authority": False,
+        }
+    except (ValueError, OSError, KeyError, TypeError):
+        raise HTTPException(status_code=503, detail="network_state_unavailable") from None
 
 
 @app.get("/assets")
@@ -161,6 +212,19 @@ def mainnet_settlement_prepare(
     _require_mainnet_token(x_whalez_chain_token)
     try:
         return prepare_external_settlement(payload)
+    except ExternalSettlementError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/mainnet/settlement/approval-preflight")
+def mainnet_settlement_approval_preflight(
+    payload: dict[str, Any],
+    x_whalez_chain_token: str | None = Header(default=None),
+):
+    # Private, authenticated, NON-EXECUTING approval verification only.
+    _require_mainnet_token(x_whalez_chain_token)
+    try:
+        return preflight_external_settlement_approval(payload)
     except ExternalSettlementError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
