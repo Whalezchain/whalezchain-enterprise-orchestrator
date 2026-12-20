@@ -378,3 +378,30 @@ def ui(_private: None = Depends(require_private_read)):
 @app.get("/")
 def root(_private: None = Depends(require_private_read)):
     return network(_private)
+
+
+@app.get("/assets", response_class=HTMLResponse)
+def asset_directory():
+    from html import escape
+
+    catalog = assets()
+    entries = "".join(
+        f"<article><strong>{symbol}</strong><h2>{escape(catalog['assets'][symbol]['canonical_asset_name'])}</h2></article>"
+        for symbol in ("PTN", "PRN", "WHZ")
+    )
+    stamp = escape(catalog["read_verified_utc"])
+    return HTMLResponse(
+        """<!doctype html><html lang=en><meta charset=utf-8>
+        <meta name=viewport content="width=device-width,initial-scale=1">
+        <title>Native assets · WhalezChain</title>
+        <style>body{background:#071524;color:#eff6ff;font:1rem/1.6 system-ui;margin:8vh auto;padding:0 6vw;max-width:60rem}
+        strong,a{color:#62e3d1}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem}
+        article{border:1px solid #34516a;border-radius:1rem;padding:1.4rem;background:#102639}
+        h1{font-size:clamp(2rem,6vw,4rem);line-height:1.1}footer{margin-top:2rem;color:#bbcee1}</style>
+        <header>WhalezChain<h1>Native assets</h1>
+        <p>This directory verifies asset identities only. Prices, balances and settlement are unavailable.</p></header>"""
+        f"<main>{entries}</main><footer>Registry checked <time>{stamp}</time>"
+        ' · <a href="/api/assets">View registry data</a></footer></html>',
+        headers={"Cache-Control": "no-store", "Content-Security-Policy":
+                 "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"},
+    )

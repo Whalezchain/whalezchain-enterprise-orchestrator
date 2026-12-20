@@ -108,3 +108,17 @@ def test_internal_whz_spelling_cannot_replace_published_v1_name(monkeypatch):
     with pytest.raises(HTTPException) as error:
         web.assets()
     assert error.value.status_code == 503
+
+
+def test_directory_projects_only_verified_names(monkeypatch):
+    from fastapi.testclient import TestClient
+    client = TestClient(web.app)
+    data = contract()
+    mock_catalog(monkeypatch, data)
+    result = client.get("/assets")
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    assert all(name in result.text for name in web.CANONICAL_NAMES.values())
+    assert "1000000" not in result.text
+    data["mainnet_execution_enabled"] = True
+    assert client.get("/assets").status_code == 503
